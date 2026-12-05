@@ -41,6 +41,7 @@ class MainActivity : Activity() {
     private lateinit var skipSwitch: Switch
     private lateinit var mediaSwitch: Switch
     private lateinit var navigationSkipSwitch: Switch
+    private lateinit var longBreakSwitch: Switch
 
     private val handler = Handler(Looper.getMainLooper())
     private var polling = false
@@ -75,6 +76,9 @@ class MainActivity : Activity() {
         }
         if (::navigationSkipSwitch.isInitialized) {
             navigationSkipSwitch.isChecked = BreakService.shouldSkipNavigation(this)
+        }
+        if (::longBreakSwitch.isInitialized) {
+            longBreakSwitch.isChecked = BreakService.shouldLongBreak(this)
         }
 
         // If protection is enabled but the process was killed, bring the service back.
@@ -214,6 +218,14 @@ class MainActivity : Activity() {
         ) { checked -> BreakService.setSkipNavigation(this, checked) }
         navigationSkipSwitch = navigationSkipRow.second
         root.addView(navigationSkipRow.first, matchWrap(top = 10))
+
+        val longBreakRow = toggleRow(
+            "Long break every hour",
+            "A full 60 second break after an hour of screen time",
+            BreakService.shouldLongBreak(this),
+        ) { checked -> BreakService.setLongBreak(this, checked) }
+        longBreakSwitch = longBreakRow.second
+        root.addView(longBreakRow.first, matchWrap(top = 10))
 
         val skipRow = toggleRow(
                 "Allow skipping",

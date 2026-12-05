@@ -33,6 +33,7 @@ no ads, no internet.
 - 📱 **Looks right everywhere.** Works in portrait and landscape.
 - 🧭 **Won’t interrupt navigation.** Breaks are skipped while Google Maps or Waze is navigating.
 - ⏸️  **Pauses foreground media when a break starts.** Playback stays paused, so you actually look away.
+- 🚶 **A real break every hour.** After 60 minutes of screen time, EyeCare asks for a full 60-second walk.
 - 🔁 **Survives restarts.** Protection comes back after a reboot.
 - 🚫 **No ads. No accounts. No tracking. No internet permission.**
 
@@ -100,6 +101,7 @@ navigation** can be switched off if you want breaks even while driving.
 | Setting | What it does |
 |---|---|
 | **Start / Pause / Resume protection** | Starts the cycle, or pauses it for 30 minutes, 1 hour, 2 hours, 4 hours, or until midnight. |
+| **Long break every hour** | After 60 minutes of screen time, shows a 60-second break that says “Take a walk.” On by default. |
 | **Pause media on breaks** | Pauses video/audio playback when the break screen appears. On by default. EyeCare never resumes it. |
 | **Skip during navigation** | Suppresses breaks while Maps or Waze is navigating. On by default. |
 | **Allow skipping** | Shows a **Skip break** button on the break screen. Off by default. |

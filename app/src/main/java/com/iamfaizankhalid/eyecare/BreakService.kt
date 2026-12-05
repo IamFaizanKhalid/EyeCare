@@ -52,6 +52,8 @@ class BreakService : Service() {
 
         const val SESSION_MS = 20L * 60L * 1000L
         const val BREAK_MS = 20L * 1000L
+        const val LONG_SESSION_MS = 60L * 60L * 1000L
+        const val LONG_BREAK_MS = 60L * 1000L
 
         /** A lock lasting at least this long starts a fresh 20 minute cycle. */
         private const val IDLE_RESET_MS = 5L * 60L * 1000L
@@ -67,6 +69,8 @@ class BreakService : Service() {
         private const val KEY_PAUSE_MEDIA = "pause_media"
         private const val KEY_SKIP_NAVIGATION = "skip_navigation"
         private const val KEY_PAUSED_UNTIL = "paused_until"
+        private const val KEY_LONG_USAGE = "long_usage_ms"
+        private const val KEY_LONG_ENABLED = "long_break_enabled"
 
         private const val CHANNEL_ID = "protection"
         private const val NOTIFICATION_ID = 1
@@ -131,6 +135,17 @@ class BreakService : Service() {
         fun clearPause(context: Context) {
             pauseUntil(context, 0L)
         }
+
+        fun setLongBreak(context: Context, enabled: Boolean) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_LONG_ENABLED, enabled)
+                .apply()
+        }
+
+        fun shouldLongBreak(context: Context): Boolean =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_LONG_ENABLED, true)
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -149,6 +164,8 @@ class BreakService : Service() {
     private var breakShowing = false
     private var breakIsPreview = false
     private var breakDeadline = 0L
+    private var breakDurationMs = BREAK_MS
+    private var breakIsLong = false
 
     private var warningView: View? = null
     private var warningHideToken = 0
@@ -158,6 +175,9 @@ class BreakService : Service() {
     private var running = false
     private var accumulatedMs = 0L
     private var segmentStart = 0L
+    private var longRunning = false
+    private var longAccumulatedMs = 0L
+    private var longSegmentStart = 0L
     private var screenOffAt = 0L
     private var lastPersistAt = 0L
     private var nextOverlayAttemptAt = 0L
@@ -194,6 +214,13 @@ class BreakService : Service() {
                     if (remaining <= 0L) {
                         resetUsage()
                         startUsage()
+                    }
+                } else if (prefs.getBoolean(KEY_LONG_ENABLED, true) &&
+                    LONG_SESSION_MS - longAccumulated() <= 0L
+                ) {
+                    if (now >= nextOverlayAttemptAt) {
+                        nextOverlayAttemptAt = now + 10_000L
+                        showBreak(preview = false, longBreak = true)
                     }
                 } else if (remaining <= 0L) {
                     if (now >= nextOverlayAttemptAt) {
@@ -232,7 +259,7 @@ class BreakService : Service() {
         override fun run() {
             if (!breakShowing) return
             val remaining = (breakDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-            overlayRing?.setRemaining(remaining, BREAK_MS)
+            overlayRing?.setRemaining(remaining, breakDurationMs)
             ServiceState.breakRemainingMs = remaining
             if (remaining <= 0L) {
                 finishBreak()
@@ -272,6 +299,7 @@ class BreakService : Service() {
 
         // Restore recent progress if the process was restarted.
         accumulatedMs = prefs.getLong(KEY_USAGE, 0L).coerceIn(0L, SESSION_MS)
+        longAccumulatedMs = prefs.getLong(KEY_LONG_USAGE, 0L).coerceIn(0L, LONG_SESSION_MS)
         enabled = prefs.getBoolean(KEY_ENABLED, false)
         ServiceState.running = true
         ServiceState.enabled = enabled
@@ -410,12 +438,22 @@ class BreakService : Service() {
         segmentStart = SystemClock.elapsedRealtime()
         running = true
         lastPersistAt = segmentStart
+        if (!longRunning) {
+            longSegmentStart = segmentStart
+            longRunning = true
+        }
     }
 
     private fun pauseUsage() {
-        if (!running) return
-        accumulatedMs += SystemClock.elapsedRealtime() - segmentStart
-        running = false
+        val now = SystemClock.elapsedRealtime()
+        if (running) {
+            accumulatedMs += now - segmentStart
+            running = false
+        }
+        if (longRunning) {
+            longAccumulatedMs += now - longSegmentStart
+            longRunning = false
+        }
         saveUsage()
     }
 
@@ -431,6 +469,15 @@ class BreakService : Service() {
     private fun accumulated(): Long =
         accumulatedMs + if (running) SystemClock.elapsedRealtime() - segmentStart else 0L
 
+    private fun longAccumulated(): Long =
+        longAccumulatedMs + if (longRunning) SystemClock.elapsedRealtime() - longSegmentStart else 0L
+
+    private fun resetLongUsage() {
+        longRunning = false
+        longAccumulatedMs = 0L
+        prefs.edit().putLong(KEY_LONG_USAGE, 0L).apply()
+    }
+
     private fun skipDuringNavigation(): Boolean =
         prefs.getBoolean(KEY_SKIP_NAVIGATION, true)
 
@@ -439,7 +486,10 @@ class BreakService : Service() {
             uiModeManager.currentModeType == Configuration.UI_MODE_TYPE_CAR
 
     private fun saveUsage() {
-        prefs.edit().putLong(KEY_USAGE, accumulated()).apply()
+        prefs.edit()
+            .putLong(KEY_USAGE, accumulated())
+            .putLong(KEY_LONG_USAGE, longAccumulated())
+            .apply()
     }
 
     private fun handleScreenOn() {
@@ -475,7 +525,7 @@ class BreakService : Service() {
     // Break overlay
     // ---------------------------------------------------------------------------------------------
 
-    private fun showBreak(preview: Boolean): Boolean {
+    private fun showBreak(preview: Boolean, longBreak: Boolean = false): Boolean {
         if (overlayView != null) return false
         if (!Settings.canDrawOverlays(this)) return false
 
@@ -488,8 +538,10 @@ class BreakService : Service() {
 
         breakShowing = true
         breakIsPreview = preview
-        breakDeadline = SystemClock.elapsedRealtime() + BREAK_MS
-        ServiceState.breakRemainingMs = BREAK_MS
+        breakIsLong = longBreak
+        breakDurationMs = if (longBreak) LONG_BREAK_MS else BREAK_MS
+        breakDeadline = SystemClock.elapsedRealtime() + breakDurationMs
+        ServiceState.breakRemainingMs = breakDurationMs
 
         val view = buildOverlay()
         overlayView = view
@@ -516,10 +568,14 @@ class BreakService : Service() {
         dismissWarning()
 
         val wasPreview = breakIsPreview
+        val wasLong = breakIsLong
         breakShowing = false
         breakIsPreview = false
+        breakIsLong = false
         ServiceState.breakActive = false
         ServiceState.breakRemainingMs = 0L
+
+        if (wasLong) resetLongUsage()
 
         if (!wasPreview || enabled) {
             resetUsage()
@@ -622,7 +678,7 @@ class BreakService : Service() {
         addHeading(content, compact = false)
 
         val ring = CountdownRingView(this).apply {
-            setRemaining(BREAK_MS, BREAK_MS)
+            setRemaining(breakDurationMs, breakDurationMs)
         }
         overlayRing = ring
         content.addView(
@@ -669,7 +725,7 @@ class BreakService : Service() {
             resources.displayMetrics.heightPixels - dp(120),
         ).coerceAtLeast(dp(140))
         val ring = CountdownRingView(this).apply {
-            setRemaining(BREAK_MS, BREAK_MS)
+            setRemaining(breakDurationMs, breakDurationMs)
         }
         overlayRing = ring
         row.addView(
@@ -696,7 +752,7 @@ class BreakService : Service() {
 
         column.addView(
             TextView(this).apply {
-                text = "Take a break"
+                text = if (breakIsLong) "Long break" else "Take a break"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 34f else 38f)
                 setTextColor(Palette.textPrimary)
                 typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
@@ -708,7 +764,11 @@ class BreakService : Service() {
 
         column.addView(
             TextView(this).apply {
-                text = "Look 20 feet away.\nGive your eyes 20 seconds to reset."
+                text = if (breakIsLong) {
+                    "Take a walk.\nGive your eyes a full minute away from the screen."
+                } else {
+                    "Look 20 feet away.\nGive your eyes 20 seconds to reset."
+                }
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 14f else 15f)
                 setTextColor(Palette.textSecondary)
                 gravity = textAlignment
@@ -773,7 +833,7 @@ class BreakService : Service() {
         overlayView = view
         try {
             windowManager.addView(view, overlayParams())
-            overlayRing?.setRemaining(remaining, BREAK_MS)
+            overlayRing?.setRemaining(remaining, breakDurationMs)
         } catch (t: Throwable) {
             overlayView = null
             overlayRing = null
@@ -923,6 +983,7 @@ class BreakService : Service() {
         val text = when {
             !enabled -> "Previewing the break screen"
             paused -> "Paused until " + formatClock(pauseUntil)
+            breakShowing && breakIsLong -> "Time to take a short walk"
             breakShowing -> "Time to look 20 feet away"
             else -> "20-20-20 reminders are active"
         }
