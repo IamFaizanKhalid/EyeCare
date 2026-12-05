@@ -74,8 +74,9 @@ Button names vary a little between phone brands — look for the closest match.
 ### 3. Start protection
 
 Tap **Start protection**. You can close the app and use your phone normally. A quiet **EyeCare is
-on** notification stays in the shade so you know it is running. Tap **Stop** there (or in the app)
-whenever you want a pause.
+on** notification stays in the shade so you know it is running. When you want a break, tap **Pause
+protection** and choose 30 minutes, 1 hour, 2 hours, 4 hours, or until midnight — from the app or the
+notification.
 
 **Want to see it now?** Tap **Preview the break screen** — no need to wait 20 minutes.
 
@@ -98,7 +99,7 @@ navigation** can be switched off if you want breaks even while driving.
 
 | Setting | What it does |
 |---|---|
-| **Start / Stop protection** | Turns the 20-minute cycle on or off. |
+| **Start / Pause / Resume protection** | Starts the cycle, or pauses it for 30 minutes, 1 hour, 2 hours, 4 hours, or until midnight. |
 | **Pause media on breaks** | Pauses video/audio playback when the break screen appears. On by default. EyeCare never resumes it. |
 | **Skip during navigation** | Suppresses breaks while Maps or Waze is navigating. On by default. |
 | **Allow skipping** | Shows a **Skip break** button on the break screen. Off by default. |

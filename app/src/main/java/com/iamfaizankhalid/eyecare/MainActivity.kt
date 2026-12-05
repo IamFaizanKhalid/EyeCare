@@ -2,6 +2,7 @@ package com.iamfaizankhalid.eyecare
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -22,12 +23,14 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import java.util.Calendar
 import kotlin.math.ceil
 
 class MainActivity : Activity() {
 
     private lateinit var statusDot: View
     private lateinit var statusTitle: TextView
+    private lateinit var timerLabel: TextView
     private lateinit var timerText: TextView
     private lateinit var timerHint: TextView
     private lateinit var actionButton: TextView
@@ -79,7 +82,7 @@ class MainActivity : Activity() {
             runCatching {
                 startForegroundService(
                     Intent(this, BreakService::class.java)
-                        .setAction(BreakService.ACTION_RESUME),
+                        .setAction(BreakService.ACTION_ENSURE),
                 )
             }
         }
@@ -274,13 +277,11 @@ class MainActivity : Activity() {
         )
         card.addView(statusRow)
 
-        card.addView(
-            uiText(this, 10f, Palette.textTertiary, Typeface.BOLD).apply {
-                text = "NEXT BREAK"
-                letterSpacing = 0.18f
-            },
-            matchWrap(top = 18),
-        )
+        timerLabel = uiText(this, 10f, Palette.textTertiary, Typeface.BOLD).apply {
+            text = "NEXT BREAK"
+            letterSpacing = 0.18f
+        }
+        card.addView(timerLabel, matchWrap(top = 18))
 
         timerText = uiText(this, 42f, Palette.textPrimary, Typeface.NORMAL, "sans-serif-light").apply {
             text = formatTime(BreakService.SESSION_MS)
@@ -424,9 +425,18 @@ class MainActivity : Activity() {
         val enabled = ServiceState.enabled
         val running = ServiceState.running
         val breakActive = ServiceState.breakActive
+        val pausedUntil = if (ServiceState.pausedUntilMs > 0L) {
+            ServiceState.pausedUntilMs
+        } else {
+            BreakService.pausedUntil(this)
+        }
+        val paused = pausedUntil > System.currentTimeMillis()
+
+        timerLabel.text = if (paused) "BREAKS PAUSED" else "NEXT BREAK"
 
         statusTitle.text = when {
             breakActive -> "Break in progress"
+            paused -> "Protection is paused"
             enabled -> "Protection is on"
             else -> "Protection is off"
         }
@@ -436,6 +446,7 @@ class MainActivity : Activity() {
 
         timerText.text = when {
             breakActive -> formatTime(ServiceState.breakRemainingMs)
+            paused -> formatPause(pausedUntil - System.currentTimeMillis())
             enabled && running -> formatTime(ServiceState.remainingMs)
             else -> formatTime(BreakService.SESSION_MS)
         }
@@ -443,22 +454,23 @@ class MainActivity : Activity() {
 
         timerHint.text = when {
             breakActive -> "Look 20 feet away. The screen will clear itself."
+            paused -> "No breaks until " + clockTime(pausedUntil) + "."
             enabled && !running -> "Starting…"
             enabled -> "The timer runs while your phone is unlocked."
             else -> "Start protection to begin the 20 minute cycle."
         }
 
-        if (lastEnabled != enabled) {
-            lastEnabled = enabled
-            if (enabled) {
-                actionButton.text = "Stop protection"
-                actionButton.setTextColor(Palette.textPrimary)
-                actionButton.background = rippled(Palette.card, 16, Palette.stroke)
-            } else {
-                actionButton.text = "Start protection"
-                actionButton.setTextColor(Palette.accentInk)
-                actionButton.background = rippled(Palette.accent, 16)
-            }
+        actionButton.text = when {
+            paused -> "Resume protection"
+            enabled -> "Pause protection"
+            else -> "Start protection"
+        }
+        if (paused || enabled) {
+            actionButton.setTextColor(Palette.textPrimary)
+            actionButton.background = rippled(Palette.card, 16, Palette.stroke)
+        } else {
+            actionButton.setTextColor(Palette.accentInk)
+            actionButton.background = rippled(Palette.accent, 16)
         }
     }
 
@@ -490,10 +502,15 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------------------------------------
 
     private fun onActionClicked() {
-        if (BreakService.isEnabled(this) || ServiceState.enabled) {
-            stopProtection()
+        val pausedUntil = if (ServiceState.pausedUntilMs > 0L) {
+            ServiceState.pausedUntilMs
         } else {
-            startProtection()
+            BreakService.pausedUntil(this)
+        }
+        when {
+            pausedUntil > System.currentTimeMillis() -> resumeProtection()
+            BreakService.isEnabled(this) || ServiceState.enabled -> showPauseOptions()
+            else -> startProtection()
         }
     }
 
@@ -516,15 +533,54 @@ class MainActivity : Activity() {
         handler.postDelayed({ refreshState() }, 300L)
     }
 
-    private fun stopProtection() {
-        BreakService.setEnabled(this, false)
-        ServiceState.enabled = false
+    private fun showPauseOptions() {
+        val options = arrayOf(
+            "30 minutes",
+            "1 hour",
+            "2 hours",
+            "4 hours",
+            "Until tomorrow (12 am)",
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Pause protection")
+            .setItems(options) { _, which ->
+                val now = System.currentTimeMillis()
+                val until = when (which) {
+                    0 -> now + 30L * 60_000L
+                    1 -> now + 60L * 60_000L
+                    2 -> now + 120L * 60_000L
+                    3 -> now + 240L * 60_000L
+                    else -> Calendar.getInstance().apply {
+                        add(Calendar.DAY_OF_YEAR, 1)
+                        set(Calendar.HOUR_OF_DAY, 0)
+                        set(Calendar.MINUTE, 0)
+                        set(Calendar.SECOND, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }.timeInMillis
+                }
+                pauseProtection(until)
+            }
+            .show()
+    }
+
+    private fun pauseProtection(untilMs: Long) {
+        BreakService.pauseUntil(this, untilMs)
         runCatching {
-            startService(
-                Intent(this, BreakService::class.java).setAction(BreakService.ACTION_STOP),
+            startForegroundService(
+                Intent(this, BreakService::class.java).setAction(BreakService.ACTION_PAUSE),
             )
         }
         refreshState()
+    }
+
+    private fun resumeProtection() {
+        BreakService.clearPause(this)
+        runCatching {
+            startForegroundService(
+                Intent(this, BreakService::class.java).setAction(BreakService.ACTION_RESUME),
+            )
+        }
+        handler.postDelayed({ refreshState() }, 300L)
     }
 
     private fun previewBreak() {
@@ -617,6 +673,21 @@ class MainActivity : Activity() {
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
+
+    private fun formatPause(ms: Long): String {
+        val totalSeconds = ceil(ms / 1000.0).toLong().coerceAtLeast(0)
+        val hours = totalSeconds / 3600
+        val minutes = (totalSeconds % 3600) / 60
+        val seconds = totalSeconds % 60
+        return if (hours > 0) {
+            "%d:%02d:%02d".format(hours, minutes, seconds)
+        } else {
+            "%02d:%02d".format(minutes, seconds)
+        }
+    }
+
+    private fun clockTime(epochMs: Long): String =
+        android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(epochMs))
 
     private fun formatTime(ms: Long): String {
         val totalSeconds = ceil(ms / 1000.0).toInt().coerceAtLeast(0)

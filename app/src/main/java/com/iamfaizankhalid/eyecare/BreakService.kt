@@ -45,6 +45,9 @@ class BreakService : Service() {
         const val ACTION_START = "com.iamfaizankhalid.eyecare.action.START"
         const val ACTION_STOP = "com.iamfaizankhalid.eyecare.action.STOP"
         const val ACTION_RESUME = "com.iamfaizankhalid.eyecare.action.RESUME"
+        const val ACTION_PAUSE = "com.iamfaizankhalid.eyecare.action.PAUSE"
+        const val ACTION_PAUSE_HOUR = "com.iamfaizankhalid.eyecare.action.PAUSE_HOUR"
+        const val ACTION_ENSURE = "com.iamfaizankhalid.eyecare.action.ENSURE"
         const val ACTION_PREVIEW = "com.iamfaizankhalid.eyecare.action.PREVIEW"
 
         const val SESSION_MS = 20L * 60L * 1000L
@@ -63,6 +66,7 @@ class BreakService : Service() {
         private const val KEY_ALLOW_SKIP = "allow_skip"
         private const val KEY_PAUSE_MEDIA = "pause_media"
         private const val KEY_SKIP_NAVIGATION = "skip_navigation"
+        private const val KEY_PAUSED_UNTIL = "paused_until"
 
         private const val CHANNEL_ID = "protection"
         private const val NOTIFICATION_ID = 1
@@ -111,6 +115,22 @@ class BreakService : Service() {
         fun shouldSkipNavigation(context: Context): Boolean =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getBoolean(KEY_SKIP_NAVIGATION, true)
+
+        fun pausedUntil(context: Context): Long =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getLong(KEY_PAUSED_UNTIL, 0L)
+
+        fun pauseUntil(context: Context, untilMs: Long) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putLong(KEY_PAUSED_UNTIL, untilMs)
+                .apply()
+            ServiceState.pausedUntilMs = untilMs
+        }
+
+        fun clearPause(context: Context) {
+            pauseUntil(context, 0L)
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -142,12 +162,30 @@ class BreakService : Service() {
     private var lastPersistAt = 0L
     private var nextOverlayAttemptAt = 0L
     private lateinit var uiModeManager: UiModeManager
+    private var lastPauseUi: Boolean? = null
 
     private val ticker = object : Runnable {
         override fun run() {
             if (!enabled) return
 
             val now = SystemClock.elapsedRealtime()
+            val pausedUntil = BreakService.pausedUntil(this@BreakService)
+            ServiceState.pausedUntilMs = pausedUntil
+            if (pausedUntil > System.currentTimeMillis()) {
+                pauseUsage()
+                if (breakShowing) finishBreak()
+                if (warningView != null) dismissWarning()
+                publish()
+                handler.postDelayed(this, 500L)
+                return
+            }
+            if (pausedUntil != 0L) {
+                prefs.edit().putLong(KEY_PAUSED_UNTIL, 0L).apply()
+                ServiceState.pausedUntilMs = 0L
+                resetUsage()
+                if (powerManager.isInteractive && !keyguardManager.isKeyguardLocked) startUsage()
+                updateNotification()
+            }
             val navigating = skipDuringNavigation() && navigationActive()
             if (!breakShowing && running) {
                 val remaining = SESSION_MS - accumulated()
@@ -248,7 +286,8 @@ class BreakService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 enabled = false
-                prefs.edit().putBoolean(KEY_ENABLED, false).apply()
+                prefs.edit().putBoolean(KEY_ENABLED, false).putLong(KEY_PAUSED_UNTIL, 0L).apply()
+                ServiceState.pausedUntilMs = 0L
                 ServiceState.enabled = false
                 pauseUsage()
                 accumulatedMs = 0L
@@ -279,12 +318,38 @@ class BreakService : Service() {
                 return if (enabled) START_STICKY else START_NOT_STICKY
             }
 
+            ACTION_PAUSE_HOUR -> {
+                BreakService.pauseUntil(this, System.currentTimeMillis() + 60L * 60_000L)
+                ensureForeground()
+                beginProtection()
+                updateNotification()
+                return START_STICKY
+            }
+
+            ACTION_PAUSE -> {
+                ensureForeground()
+                beginProtection()
+                updateNotification()
+                return START_STICKY
+            }
+
+            ACTION_ENSURE -> {
+                ensureForeground()
+                beginProtection()
+                return START_STICKY
+            }
+
             ACTION_START, ACTION_RESUME -> {
                 enabled = true
-                prefs.edit().putBoolean(KEY_ENABLED, true).apply()
+                prefs.edit()
+                    .putBoolean(KEY_ENABLED, true)
+                    .putLong(KEY_PAUSED_UNTIL, 0L)
+                    .apply()
+                ServiceState.pausedUntilMs = 0L
                 ServiceState.enabled = true
                 ensureForeground()
                 beginProtection()
+                updateNotification()
                 return START_STICKY
             }
 
@@ -483,6 +548,7 @@ class BreakService : Service() {
     private fun publish() {
         ServiceState.running = true
         ServiceState.enabled = enabled
+        ServiceState.pausedUntilMs = prefs.getLong(KEY_PAUSED_UNTIL, 0L)
         ServiceState.breakActive = breakShowing
         ServiceState.remainingMs = (SESSION_MS - accumulated()).coerceAtLeast(0L)
     }
@@ -844,31 +910,52 @@ class BreakService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val stop = PendingIntent.getService(
+        val pauseUntil = BreakService.pausedUntil(this)
+        val paused = pauseUntil > System.currentTimeMillis()
+        val action = PendingIntent.getService(
             this,
             1,
-            Intent(this, BreakService::class.java).setAction(ACTION_STOP),
+            Intent(this, BreakService::class.java)
+                .setAction(if (paused) ACTION_RESUME else ACTION_PAUSE_HOUR),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
         val text = when {
             !enabled -> "Previewing the break screen"
+            paused -> "Paused until " + formatClock(pauseUntil)
             breakShowing -> "Time to look 20 feet away"
             else -> "20-20-20 reminders are active"
         }
 
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_eye)
-            .setContentTitle(if (enabled) "EyeCare is on" else "EyeCare")
+            .setContentTitle(
+                when {
+                    !enabled -> "EyeCare"
+                    paused -> "EyeCare is paused"
+                    else -> "EyeCare is on"
+                },
+            )
             .setContentText(text)
             .setContentIntent(openApp)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setCategory(Notification.CATEGORY_SERVICE)
-            .addAction(R.drawable.ic_stat_eye, if (enabled) "Stop" else "Close", stop)
+            .addAction(
+                R.drawable.ic_stat_eye,
+                when {
+                    !enabled -> "Close"
+                    paused -> "Resume"
+                    else -> "Pause 1 hour"
+                },
+                action,
+            )
             .build()
     }
+
+    private fun formatClock(epochMs: Long): String =
+        android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(epochMs))
 
     private fun updateNotification() {
         if (!inForeground) return

@@ -22,4 +22,7 @@ object ServiceState {
 
     @Volatile
     var breakRemainingMs: Long = 0L
+
+    @Volatile
+    var pausedUntilMs: Long = 0L
 }
