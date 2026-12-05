@@ -551,7 +551,7 @@ class MainActivity : Activity() {
             "1 hour",
             "2 hours",
             "4 hours",
-            "Until tomorrow (12 am)",
+            "Until tomorrow",
         )
         AlertDialog.Builder(this)
             .setTitle("Pause protection")
