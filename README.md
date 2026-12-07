@@ -101,7 +101,7 @@ navigation** can be switched off if you want breaks even while driving.
 | Setting | What it does |
 |---|---|
 | **Start / Pause / Resume protection** | Starts the cycle, or pauses it for 30 minutes, 1 hour, 2 hours, 4 hours, or until midnight. |
-| **Long break every hour** | After 60 minutes of screen time, shows a 60-second break that says “Take a walk.” On by default. |
+| **Long break every hour** | After 60 minutes of continuous screen time (short breaks included), shows a 60-second break that says “Take a walk.” On by default. The hour restarts if you step away for 5+ minutes or pause protection. |
 | **Pause media on breaks** | Pauses video/audio playback when the break screen appears. On by default. EyeCare never resumes it. |
 | **Skip during navigation** | Suppresses breaks while Maps or Waze is navigating. On by default. |
 | **Allow skipping** | Shows a **Skip break** button on the break screen. Off by default. |

@@ -215,6 +215,7 @@ class BreakService : Service() {
                         resetUsage()
                         startUsage()
                     }
+                    if (LONG_SESSION_MS - longAccumulated() <= 0L) resetLongUsage()
                 } else if (prefs.getBoolean(KEY_LONG_ENABLED, true) &&
                     LONG_SESSION_MS - longAccumulated() <= 0L
                 ) {
@@ -348,6 +349,9 @@ class BreakService : Service() {
 
             ACTION_PAUSE_HOUR -> {
                 BreakService.pauseUntil(this, System.currentTimeMillis() + 60L * 60_000L)
+                pauseUsage()
+                resetUsage()
+                resetLongUsage()
                 ensureForeground()
                 beginProtection()
                 updateNotification()
@@ -355,6 +359,9 @@ class BreakService : Service() {
             }
 
             ACTION_PAUSE -> {
+                pauseUsage()
+                resetUsage()
+                resetLongUsage()
                 ensureForeground()
                 beginProtection()
                 updateNotification()
@@ -423,6 +430,7 @@ class BreakService : Service() {
                 SystemClock.elapsedRealtime() - screenOffAt >= IDLE_RESET_MS
             ) {
                 resetUsage()
+                resetLongUsage()
             }
             screenOffAt = 0L
             startUsage()
@@ -502,7 +510,10 @@ class BreakService : Service() {
 
         val now = SystemClock.elapsedRealtime()
         val idleFor = if (screenOffAt > 0L) now - screenOffAt else 0L
-        if (idleFor >= IDLE_RESET_MS) resetUsage()
+        if (idleFor >= IDLE_RESET_MS) {
+            resetUsage()
+            resetLongUsage()
+        }
         screenOffAt = 0L
 
         if (!breakShowing) {
