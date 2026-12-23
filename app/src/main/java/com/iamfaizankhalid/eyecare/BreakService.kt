@@ -983,14 +983,6 @@ class BreakService : Service() {
         )
         val pauseUntil = BreakService.pausedUntil(this)
         val paused = pauseUntil > System.currentTimeMillis()
-        val action = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, BreakService::class.java)
-                .setAction(if (paused) ACTION_RESUME else ACTION_PAUSE_HOUR),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
         val text = when {
             !enabled -> "Previewing the break screen"
             paused -> "Paused until " + formatClock(pauseUntil)
@@ -1014,15 +1006,6 @@ class BreakService : Service() {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setCategory(Notification.CATEGORY_SERVICE)
-            .addAction(
-                R.drawable.ic_stat_eye,
-                when {
-                    !enabled -> "Close"
-                    paused -> "Resume"
-                    else -> "Pause 1 hour"
-                },
-                action,
-            )
             .build()
     }
 
