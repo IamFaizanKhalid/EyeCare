@@ -7,6 +7,9 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
+import android.text.SpannableString
+import android.text.method.LinkMovementMethod
+import android.text.style.ClickableSpan
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -18,6 +21,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -27,6 +31,10 @@ import java.util.Calendar
 import kotlin.math.ceil
 
 class MainActivity : Activity() {
+
+    private companion object {
+        const val GITHUB_URL = "https://github.com/IamFaizanKhalid"
+    }
 
     private lateinit var statusDot: View
     private lateinit var statusTitle: TextView
@@ -258,6 +266,70 @@ class MainActivity : Activity() {
             },
             matchWrap(top = 20),
         )
+
+        val credit = uiText(this, 12f, Palette.textTertiary).apply {
+            val line = "Made with \u2764\uFE0E by Faizan Khalid"
+            val nameStart = line.indexOf("Faizan Khalid")
+            text = SpannableString(line).apply {
+                setSpan(
+                    object : ClickableSpan() {
+                        override fun onClick(widget: View) {
+                            launchSettings(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_URL)),
+                                "Open $GITHUB_URL",
+                            )
+                        }
+
+                        override fun updateDrawState(ds: android.text.TextPaint) {
+                            ds.color = Palette.accent
+                            ds.isUnderlineText = true
+                        }
+                    },
+                    nameStart,
+                    line.length,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+            movementMethod = LinkMovementMethod.getInstance()
+            highlightColor = android.graphics.Color.TRANSPARENT
+            gravity = Gravity.CENTER
+        }
+
+        val versionName = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }.getOrNull() ?: ""
+
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(24), 0, dp(16))
+        }
+
+        footer.addView(
+            ImageView(this).apply {
+                setImageDrawable(packageManager.getApplicationIcon(packageName))
+                contentDescription = "EyeCare app icon"
+            },
+            LinearLayout.LayoutParams(dp(48), dp(48)),
+        )
+
+        footer.addView(
+            uiText(this, 14f, Palette.textPrimary, Typeface.BOLD).apply {
+                text = getString(R.string.app_name)
+                gravity = Gravity.CENTER
+            },
+            matchWrap(top = 6),
+        )
+        footer.addView(
+            uiText(this, 12f, Palette.textTertiary).apply {
+                text = "v$versionName"
+                gravity = Gravity.CENTER
+            },
+            matchWrap(top = 2),
+        )
+        footer.addView(credit, matchWrap(top = 22))
+
+        root.addView(footer)
 
         return scroll
     }
