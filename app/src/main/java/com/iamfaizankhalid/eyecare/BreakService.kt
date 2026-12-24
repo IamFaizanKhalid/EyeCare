@@ -24,8 +24,11 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -406,6 +409,7 @@ class BreakService : Service() {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         dismissBreak()
+        BreakHostActivity.dismiss()
         dismissWarning()
         breakShowing = false
         breakIsPreview = false
@@ -557,8 +561,11 @@ class BreakService : Service() {
         val view = buildOverlay()
         overlayView = view
 
+        // A focused full-screen activity is the only reliable way to hide the status bar on
+        // Samsung/One UI. Fall back to a plain overlay window if it cannot be launched.
+        val hosted = BreakHostActivity.show(this, view)
         return try {
-            windowManager.addView(view, overlayParams())
+            if (!hosted) windowManager.addView(view, overlayParams())
             handler.removeCallbacks(breakTicker)
             handler.post(breakTicker)
             publish()
@@ -569,6 +576,7 @@ class BreakService : Service() {
             overlayRing = null
             breakShowing = false
             breakIsPreview = false
+            BreakHostActivity.dismiss()
             false
         }
     }
@@ -583,6 +591,7 @@ class BreakService : Service() {
         breakShowing = false
         breakIsPreview = false
         breakIsLong = false
+        BreakHostActivity.dismiss()
         ServiceState.breakActive = false
         ServiceState.breakRemainingMs = 0L
 
@@ -634,17 +643,32 @@ class BreakService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             title = "EyeCare break"
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                fitInsetsTypes = 0
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
 
     private fun buildOverlay(): View {
-        val root = FrameLayout(this).apply {
+        val root = object : FrameLayout(this) {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                // Keep focus so the system bars stay hidden; swallow keys while on break.
+                return event.keyCode != KeyEvent.KEYCODE_VOLUME_UP &&
+                    event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN &&
+                    event.keyCode != KeyEvent.KEYCODE_VOLUME_MUTE || super.dispatchKeyEvent(event)
+            }
+        }.apply {
             setBackgroundColor(Palette.bg)
             isClickable = true
+            isFocusable = true
+            isFocusableInTouchMode = true
             setOnClickListener { /* Swallow touches while the break is shown. */ }
+            setOnFocusChangeListener { v, hasFocus -> if (hasFocus) hideSystemBars(v) }
         }
 
         val landscape =
@@ -668,7 +692,32 @@ class BreakService : Service() {
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    hideSystemBars(v)
+                }
+
+                override fun onViewDetachedFromWindow(v: View) = Unit
+            })
+        }
+
         return root
+    }
+
+    private fun hideSystemBars(view: View) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        view.post {
+            view.windowInsetsController?.apply {
+                systemBarsBehavior =
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(
+                    WindowInsets.Type.statusBars() or
+                        WindowInsets.Type.navigationBars() or
+                        WindowInsets.Type.systemBars(),
+                )
+            }
+        }
     }
 
     private fun buildPortraitContent(root: FrameLayout): View {
@@ -839,11 +888,16 @@ class BreakService : Service() {
         if (!breakShowing || overlayView == null) return
         val remaining = (breakDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
 
+        val wasHosted = BreakHostActivity.isShowing()
         dismissBreak()
         val view = buildOverlay()
         overlayView = view
         try {
-            windowManager.addView(view, overlayParams())
+            if (wasHosted) {
+                BreakHostActivity.replaceContent(view)
+            } else {
+                windowManager.addView(view, overlayParams())
+            }
             overlayRing?.setRemaining(remaining, breakDurationMs)
         } catch (t: Throwable) {
             overlayView = null

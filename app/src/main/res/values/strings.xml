@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">EyeCare</string>
+    <string name="shade_guard_description">Keeps the notification shade closed while an EyeCare break is showing.</string>
 </resources>

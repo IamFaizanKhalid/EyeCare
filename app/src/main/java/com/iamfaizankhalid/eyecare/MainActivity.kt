@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
@@ -45,6 +46,7 @@ class MainActivity : Activity() {
     private lateinit var overlayValue: TextView
     private lateinit var notificationValue: TextView
     private lateinit var navigationValue: TextView
+    private lateinit var shadeValue: TextView
     private lateinit var batteryValue: TextView
     private lateinit var skipSwitch: Switch
     private lateinit var mediaSwitch: Switch
@@ -188,6 +190,13 @@ class MainActivity : Activity() {
         ) { openNotificationSettings() }
         notificationValue = notificationRow.second
         root.addView(notificationRow.first, matchWrap(top = 8))
+
+        val shadeRow = permissionRow(
+            "Block notification shade",
+            "Optional: stops pulling down the panel during a break",
+        ) { openShadeGuardSettings() }
+        shadeValue = shadeRow.second
+        root.addView(shadeRow.first, matchWrap(top = 8))
 
         val navigationRow = permissionRow(
             "Skip during navigation",
@@ -568,6 +577,7 @@ class MainActivity : Activity() {
                     PackageManager.PERMISSION_GRANTED)
         setPermissionValue(notificationValue, notificationsOn)
         setPermissionValue(navigationValue, NavigationMonitor.isAccessGranted(this))
+        setPermissionValue(shadeValue, ShadeGuardService.isEnabled(this))
 
         val powerManager = getSystemService(PowerManager::class.java)
         setPermissionValue(
@@ -724,6 +734,26 @@ class MainActivity : Activity() {
         launchSettings(
             Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
             "Open Settings → Notifications → Notification access, then allow EyeCare.",
+        )
+    }
+
+    private fun openShadeGuardSettings() {
+        if (ShadeGuardService.isEnabled(this)) {
+            launchSettings(
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                "Open Settings → Accessibility → Installed apps → EyeCare.",
+            )
+            return
+        }
+        val details = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
+            .putExtra(
+                Intent.EXTRA_COMPONENT_NAME,
+                ComponentName(this, ShadeGuardService::class.java).flattenToString(),
+            )
+        if (launchSettings(details, null)) return
+        launchSettings(
+            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+            "Open Settings → Accessibility → Installed apps → EyeCare, then turn on EyeCare.",
         )
     }
 

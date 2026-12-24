@@ -60,7 +60,7 @@ If someone shared **`EyeCare.apk`** with you:
 
 ### 2. Finish setup
 
-Open **EyeCare** and tap through the three setup cards. Each one explains itself, but here is what
+Open **EyeCare** and tap through the setup rows. Each one explains itself, but here is what
 they do:
 
 | Setup item | Why EyeCare needs it |
@@ -69,6 +69,7 @@ they do:
 | **Notifications** | Android requires an ongoing notification for apps that run in the background. EyeCare only shows its status there. |
 | **Unrestricted background** | Asks Android not to freeze the timer. **Recommended** for accurate 20-minute cycles. |
 | **Skip during navigation** *(optional)* | Lets EyeCare pause breaks while a navigation app is active. Needs notification access, used only to detect an ongoing navigation notification. |
+| **Block notification shade** *(optional)* | Keeps the notification panel from being pulled down over the break screen. Needs Accessibility access and only acts while a break is showing. |
 
 Button names vary a little between phone brands — look for the closest match.
 
@@ -76,8 +77,7 @@ Button names vary a little between phone brands — look for the closest match.
 
 Tap **Start protection**. You can close the app and use your phone normally. A quiet **EyeCare is
 on** notification stays in the shade so you know it is running. When you want a break, tap **Pause
-protection** and choose 30 minutes, 1 hour, 2 hours, 4 hours, or until midnight — from the app or the
-notification.
+protection** and choose 30 minutes, 1 hour, 2 hours, 4 hours, or until midnight from the app.
 
 **Want to see it now?** Tap **Preview the break screen** — no need to wait 20 minutes.
 
