@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -717,9 +718,27 @@ object UpdateManager {
             .setContentIntent(openPending)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
-            .addAction(R.drawable.ic_stat_eye, "Install", installPending)
-            .addAction(R.drawable.ic_stat_eye, "Later", laterPending)
-            .addAction(R.drawable.ic_stat_eye, "Skip this version", skipPending)
+            .addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(app, R.drawable.ic_stat_eye),
+                    "Install",
+                    installPending,
+                ).build(),
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(app, R.drawable.ic_stat_eye),
+                    "Later",
+                    laterPending,
+                ).build(),
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(app, R.drawable.ic_stat_eye),
+                    "Skip this version",
+                    skipPending,
+                ).build(),
+            )
             .build()
         runCatching { manager.notify(NOTIFICATION_ID, notification) }
         prefs(app).edit().putString(KEY_NOTIFIED, release.versionName).commit()
