@@ -15,6 +15,8 @@ import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.Typeface
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -74,6 +76,7 @@ class BreakService : Service() {
         private const val KEY_PAUSED_UNTIL = "paused_until"
         private const val KEY_LONG_USAGE = "long_usage_ms"
         private const val KEY_LONG_ENABLED = "long_break_enabled"
+        private const val KEY_SIMPLE_BREAKS = "simple_breaks"
 
         private const val CHANNEL_ID = "protection"
         private const val NOTIFICATION_ID = 1
@@ -149,6 +152,17 @@ class BreakService : Service() {
         fun shouldLongBreak(context: Context): Boolean =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getBoolean(KEY_LONG_ENABLED, true)
+
+        fun setSimpleBreaks(context: Context, enabled: Boolean) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_SIMPLE_BREAKS, enabled)
+                .commit()
+        }
+
+        fun shouldSimpleBreaks(context: Context): Boolean =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_SIMPLE_BREAKS, false)
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -167,6 +181,7 @@ class BreakService : Service() {
     private var breakShowing = false
     private var breakIsPreview = false
     private var breakDeadline = 0L
+    private var doneRingtone: Ringtone? = null
     private var breakDurationMs = BREAK_MS
     private var breakIsLong = false
 
@@ -266,7 +281,7 @@ class BreakService : Service() {
             overlayRing?.setRemaining(remaining, breakDurationMs)
             ServiceState.breakRemainingMs = remaining
             if (remaining <= 0L) {
-                finishBreak()
+                finishBreak(completed = true)
             } else {
                 handler.postDelayed(this, 50L)
             }
@@ -581,13 +596,14 @@ class BreakService : Service() {
         }
     }
 
-    private fun finishBreak() {
+    private fun finishBreak(completed: Boolean = false) {
         handler.removeCallbacks(breakTicker)
         dismissBreak()
         dismissWarning()
 
         val wasPreview = breakIsPreview
         val wasLong = breakIsLong
+        val wasSimple = shouldSimpleBreaks(this)
         breakShowing = false
         breakIsPreview = false
         breakIsLong = false
@@ -607,6 +623,8 @@ class BreakService : Service() {
         publish()
         updateNotification()
 
+        if (completed && wasSimple) playBreakDoneSound()
+
         if (wasPreview && !enabled) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             inForeground = false
@@ -619,6 +637,17 @@ class BreakService : Service() {
         overlayView = null
         overlayRing = null
         runCatching { windowManager.removeViewImmediate(view) }
+    }
+
+    private fun playBreakDoneSound() {
+        runCatching {
+            doneRingtone?.stop()
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                ?: return
+            doneRingtone = RingtoneManager.getRingtone(applicationContext, uri)?.also {
+                it.play()
+            }
+        }
     }
 
     private fun publish() {
@@ -655,6 +684,7 @@ class BreakService : Service() {
         }
 
     private fun buildOverlay(): View {
+        val simple = shouldSimpleBreaks(this)
         val root = object : FrameLayout(this) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                 // Keep focus so the system bars stay hidden; swallow keys while on break.
@@ -663,7 +693,7 @@ class BreakService : Service() {
                     event.keyCode != KeyEvent.KEYCODE_VOLUME_MUTE || super.dispatchKeyEvent(event)
             }
         }.apply {
-            setBackgroundColor(Palette.bg)
+            setBackgroundColor(if (simple) 0xFF000000.toInt() else Palette.bg)
             isClickable = true
             isFocusable = true
             isFocusableInTouchMode = true
@@ -673,14 +703,17 @@ class BreakService : Service() {
 
         val landscape =
             resources.displayMetrics.widthPixels > resources.displayMetrics.heightPixels
-        val animatedContent =
-            if (landscape) buildLandscapeContent(root) else buildPortraitContent(root)
+        val animatedContent = when {
+            simple -> buildSimpleContent(root)
+            landscape -> buildLandscapeContent(root)
+            else -> buildPortraitContent(root)
+        }
 
         root.alpha = 0f
-        animatedContent.translationY = dp(18).toFloat()
+        if (!simple) animatedContent.translationY = dp(18).toFloat()
         root.post {
             root.animate().alpha(1f).setDuration(400L).start()
-            animatedContent.animate().translationY(0f).setDuration(520L).start()
+            if (!simple) animatedContent.animate().translationY(0f).setDuration(520L).start()
         }
 
         @Suppress("DEPRECATION")
@@ -718,6 +751,87 @@ class BreakService : Service() {
                 )
             }
         }
+    }
+
+    private fun buildSimpleContent(root: FrameLayout): View {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(32), dp(32), dp(32), dp(32))
+        }
+        val contentParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+        )
+        root.addView(content, contentParams)
+        root.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(
+                v: View,
+                left: Int,
+                top: Int,
+                right: Int,
+                bottom: Int,
+                oldLeft: Int,
+                oldTop: Int,
+                oldRight: Int,
+                oldBottom: Int,
+            ) {
+                if (content.height == 0 || root.height == 0) return
+                root.removeOnLayoutChangeListener(this)
+                contentParams.topMargin =
+                    (root.height / 4f - content.height / 2f).toInt().coerceAtLeast(0)
+                content.layoutParams = contentParams
+            }
+        })
+
+        content.addView(
+            TextView(this).apply {
+                text = if (breakIsLong) "Take a Walk" else "Look Away"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 38f)
+                setTextColor(Palette.textPrimary)
+                typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                gravity = Gravity.CENTER
+                letterSpacing = 0.02f
+            },
+        )
+        content.addView(
+            TextView(this).apply {
+                text = "You'll hear a sound when done"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setTextColor(Palette.textTertiary)
+                gravity = Gravity.CENTER
+                setLineSpacing(dp(2).toFloat(), 1f)
+            },
+            linearParams(top = 8),
+        )
+
+        if (isSkipAllowed(this)) {
+            val skip = TextView(this).apply {
+                text = "Skip"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(Palette.textSecondary)
+                typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                letterSpacing = 0.04f
+                gravity = Gravity.CENTER
+                setPadding(dp(20), dp(10), dp(20), dp(10))
+                background = rippled(0x00000000, 12)
+                isClickable = true
+                isFocusable = true
+                contentDescription = "End this break early"
+                setOnClickListener { finishBreak() }
+            }
+            root.addView(
+                skip,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+                ).apply { bottomMargin = dp(44) },
+            )
+        }
+
+        return content
     }
 
     private fun buildPortraitContent(root: FrameLayout): View {

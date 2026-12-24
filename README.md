@@ -102,9 +102,10 @@ navigation** can be switched off if you want breaks even while driving.
 |---|---|
 | **Start / Pause / Resume protection** | Starts the cycle, or pauses it for 30 minutes, 1 hour, 2 hours, 4 hours, or until midnight. |
 | **Long break every hour** | After 60 minutes of continuous screen time (short breaks included), shows a 60-second break that says “Take a walk.” On by default. The hour restarts if you step away for 5+ minutes or pause protection. |
+| **Simple breaks** | Replaces the detailed break screen with a plain black screen showing “Look Away” (“Take a Walk” on long breaks), a short line about the completion sound, and a small Skip link if skipping is allowed. Plays a notification sound when the break finishes. Off by default. |
 | **Pause media on breaks** | Pauses video/audio playback when the break screen appears. On by default. EyeCare never resumes it. |
 | **Skip during navigation** | Suppresses breaks while Maps or Waze is navigating. On by default. |
-| **Allow skipping** | Shows a **Skip break** button on the break screen. Off by default. |
+| **Allow skipping** | Shows a **Skip break** button on the break screen (or a small **Skip** link in Simple breaks). Off by default. |
 | **Preview the break screen** | Shows the break screen immediately. |
 | **Unrestricted background** | Opens the battery settings EyeCare needs. |
 

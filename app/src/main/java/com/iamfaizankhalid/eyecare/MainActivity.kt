@@ -52,6 +52,7 @@ class MainActivity : Activity() {
     private lateinit var mediaSwitch: Switch
     private lateinit var navigationSkipSwitch: Switch
     private lateinit var longBreakSwitch: Switch
+    private lateinit var simpleBreakSwitch: Switch
 
     private val handler = Handler(Looper.getMainLooper())
     private var polling = false
@@ -89,6 +90,9 @@ class MainActivity : Activity() {
         }
         if (::longBreakSwitch.isInitialized) {
             longBreakSwitch.isChecked = BreakService.shouldLongBreak(this)
+        }
+        if (::simpleBreakSwitch.isInitialized) {
+            simpleBreakSwitch.isChecked = BreakService.shouldSimpleBreaks(this)
         }
 
         // If protection is enabled but the process was killed, bring the service back.
@@ -243,6 +247,14 @@ class MainActivity : Activity() {
         ) { checked -> BreakService.setLongBreak(this, checked) }
         longBreakSwitch = longBreakRow.second
         root.addView(longBreakRow.first, matchWrap(top = 10))
+
+        val simpleBreakRow = toggleRow(
+            "Simple breaks",
+            "Plain black screen with “Look Away” and a sound when done",
+            BreakService.shouldSimpleBreaks(this),
+        ) { checked -> BreakService.setSimpleBreaks(this, checked) }
+        simpleBreakSwitch = simpleBreakRow.second
+        root.addView(simpleBreakRow.first, matchWrap(top = 10))
 
         val skipRow = toggleRow(
                 "Allow skipping",
