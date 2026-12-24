@@ -107,15 +107,17 @@ navigation** can be switched off if you want breaks even while driving.
 | **Skip during navigation** | Suppresses breaks while Maps or Waze is navigating. On by default. |
 | **Allow skipping** | Shows a **Skip break** button on the break screen (or a small **Skip** link in Simple breaks). Off by default. |
 | **Preview the break screen** | Shows the break screen immediately. |
+| **Check for updates** | Checks GitHub for a newer release with an APK attached (`app-release.apk`, otherwise `app-debug.apk`). |
+| **Automatic updates** | On by default. Checks in the background and downloads a newer APK, then offers Install, Later, or Skip this version. The APK is kept until installed, skipped, or replaced by a newer release. |
 | **Unrestricted background** | Opens the battery settings EyeCare needs. |
 
 ## 🔒 Privacy
 
 EyeCare is deliberately boring about data:
 
-- It has **no internet permission**, so it cannot send anything anywhere.
+- It only uses the internet to check GitHub releases for newer versions and, when Automatic updates is on, download the update APK.
 - No account, no sign-in, no analytics, no ads.
-- The only thing it stores on your phone is the timer progress and your two preferences.
+- The only things it stores on your phone are the timer progress, your settings, and the downloaded update APK.
 
 ## ❓ Questions people ask
 
@@ -139,7 +141,7 @@ goes dark, and the break still blocks touches on the rest of the screen.
 Yes. If protection was on, EyeCare starts again after a reboot.
 
 **Does it work offline?**
-Completely. It does not ask for internet access at all.
+Yes. Breaks and the timer work completely offline; only update checks and downloads need internet.
 
 **Can I use it without skipping?**
 Yes — skipping is off by default, so the break always runs its full 20 seconds.

@@ -53,6 +53,11 @@ class MainActivity : Activity() {
     private lateinit var navigationSkipSwitch: Switch
     private lateinit var longBreakSwitch: Switch
     private lateinit var simpleBreakSwitch: Switch
+    private lateinit var autoUpdateSwitch: Switch
+    private lateinit var updateValue: TextView
+    private var activeUpdateDialog: AlertDialog? = null
+    private var promptedReadyVersion: String? = null
+    private var pendingInstall = false
 
     private val handler = Handler(Looper.getMainLooper())
     private var polling = false
@@ -69,8 +74,18 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Palette.bg
         window.navigationBarColor = Palette.bg
+        UpdateManager.cleanupAfterInstall(this)
+        UpdateManager.loadReadyIfNeeded(this)
         setContentView(buildUi())
         refreshPermissions()
+        refreshUpdateUi()
+        handleUpdateIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleUpdateIntent(intent)
     }
 
     override fun onResume() {
@@ -94,6 +109,16 @@ class MainActivity : Activity() {
         if (::simpleBreakSwitch.isInitialized) {
             simpleBreakSwitch.isChecked = BreakService.shouldSimpleBreaks(this)
         }
+        if (::autoUpdateSwitch.isInitialized) {
+            autoUpdateSwitch.isChecked = UpdateManager.isAutoUpdateEnabled(this)
+        }
+        UpdateManager.cleanupAfterInstall(this)
+        UpdateManager.loadReadyIfNeeded(this)
+        refreshUpdateUi()
+        UpdateManager.maybeAutoCheck(this)
+        if (pendingInstall && canInstallPackages()) {
+            installDownloadedUpdate()
+        }
 
         // If protection is enabled but the process was killed, bring the service back.
         if (BreakService.isEnabled(this) && !ServiceState.running) {
@@ -114,6 +139,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        activeUpdateDialog?.dismiss()
+        activeUpdateDialog = null
         super.onDestroy()
     }
 
@@ -288,6 +315,42 @@ class MainActivity : Activity() {
             matchWrap(top = 20),
         )
 
+        val versionName = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }.getOrNull() ?: ""
+
+        root.addView(
+            uiText(this, 10f, Palette.textTertiary, Typeface.BOLD).apply {
+                text = "UPDATES"
+                letterSpacing = 0.18f
+            },
+            matchWrap(top = 28),
+        )
+
+        val updateRow = permissionRow(
+            "Check for updates",
+            "Current version v$versionName",
+        ) { onCheckUpdatesClicked() }
+        updateValue = updateRow.second
+        updateValue.text = "Check"
+        updateValue.setTextColor(Palette.textSecondary)
+        root.addView(updateRow.first, matchWrap(top = 10))
+
+        val autoUpdateRow = toggleRow(
+            "Automatic updates",
+            "Check and download new versions in the background",
+            UpdateManager.isAutoUpdateEnabled(this),
+        ) { checked ->
+            UpdateManager.setAutoUpdateEnabled(this, checked)
+            if (checked) {
+                maybeRequestNotificationPermission()
+                UpdateManager.maybeAutoCheck(this, force = true)
+            }
+            refreshUpdateUi()
+        }
+        autoUpdateSwitch = autoUpdateRow.second
+        root.addView(autoUpdateRow.first, matchWrap(top = 10))
+
         val credit = uiText(this, 12f, Palette.textTertiary).apply {
             val line = "Made with \u2764\uFE0E by Faizan Khalid"
             val nameStart = line.indexOf("Faizan Khalid")
@@ -315,10 +378,6 @@ class MainActivity : Activity() {
             highlightColor = android.graphics.Color.TRANSPARENT
             gravity = Gravity.CENTER
         }
-
-        val versionName = runCatching {
-            packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: ""
 
         val footer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -577,6 +636,9 @@ class MainActivity : Activity() {
             actionButton.setTextColor(Palette.accentInk)
             actionButton.background = rippled(Palette.accent, 16)
         }
+
+        refreshUpdateUi()
+        maybePromptReadyUpdate()
     }
 
     private fun refreshPermissions() {
@@ -712,6 +774,190 @@ class MainActivity : Activity() {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
         }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Updates
+    // ---------------------------------------------------------------------------------------------
+
+    private fun refreshUpdateUi() {
+        if (!::updateValue.isInitialized) return
+        UpdateManager.loadReadyIfNeeded(this)
+        updateValue.text = when (UpdateManager.phase) {
+            UpdateManager.Phase.CHECKING -> "Checking…"
+            UpdateManager.Phase.AVAILABLE -> "Available"
+            UpdateManager.Phase.DOWNLOADING -> "Downloading…"
+            UpdateManager.Phase.READY -> "Install"
+            UpdateManager.Phase.UP_TO_DATE -> "Up to date"
+            UpdateManager.Phase.ERROR -> "Retry"
+            UpdateManager.Phase.IDLE -> "Check"
+        }
+        updateValue.setTextColor(
+            if (UpdateManager.phase == UpdateManager.Phase.READY ||
+                UpdateManager.phase == UpdateManager.Phase.AVAILABLE
+            ) {
+                Palette.accent
+            } else {
+                Palette.textSecondary
+            },
+        )
+    }
+
+    private fun maybePromptReadyUpdate() {
+        if (UpdateManager.phase != UpdateManager.Phase.READY) return
+        if (activeUpdateDialog?.isShowing == true) return
+        val version = UpdateManager.phaseVersion ?: return
+        if (promptedReadyVersion == version) return
+        if (UpdateManager.postponedVersion(this) == version) return
+        promptedReadyVersion = version
+        showReadyDialog(version)
+    }
+
+    private fun handleUpdateIntent(intent: Intent?) {
+        if (intent?.action != UpdateManager.ACTION_INSTALL_UPDATE) return
+        UpdateManager.loadReadyIfNeeded(this)
+        val version = intent.getStringExtra(UpdateManager.EXTRA_VERSION)
+        intent.action = null
+        if (UpdateManager.phase == UpdateManager.Phase.READY) {
+            if (version != null) promptedReadyVersion = version
+            installDownloadedUpdate()
+        } else {
+            toast("No downloaded update is ready to install.")
+        }
+    }
+
+    private fun onCheckUpdatesClicked() {
+        UpdateManager.loadReadyIfNeeded(this)
+        if (UpdateManager.phase == UpdateManager.Phase.READY) {
+            val version = UpdateManager.phaseVersion
+            if (version != null) showReadyDialog(version)
+            return
+        }
+        if (UpdateManager.isBusy()) {
+            toast("Already checking for updates.")
+            return
+        }
+        UpdateManager.checkForUpdates(this) { result ->
+            when (result) {
+                is UpdateManager.CheckResult.Available -> showAvailableDialog(result.release)
+                is UpdateManager.CheckResult.Ready -> {
+                    promptedReadyVersion = result.release.versionName
+                    showReadyDialog(result.release.versionName)
+                }
+                is UpdateManager.CheckResult.UpToDate -> showInfoDialog(
+                    "You're up to date",
+                    "You're up to date.",
+                )
+                is UpdateManager.CheckResult.Error -> showInfoDialog(
+                    "Couldn't check for updates",
+                    result.message,
+                )
+                UpdateManager.CheckResult.Busy -> toast("Already checking for updates.")
+            }
+        }
+        refreshUpdateUi()
+    }
+
+    private fun showAvailableDialog(release: UpdateManager.Release) {
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Update available")
+            .setMessage("A newer version v${release.versionName} is available.")
+            .setPositiveButton("Download") { _, _ -> startUpdateDownload(release) }
+            .setNegativeButton("Later", null)
+            .setNeutralButton("Skip this version") { _, _ -> skipUpdate(release.versionName) }
+            .create()
+        showUpdateDialog(dialog)
+    }
+
+    private fun startUpdateDownload(release: UpdateManager.Release) {
+        UpdateManager.downloadRelease(this, release) { result ->
+            when (result) {
+                is UpdateManager.CheckResult.Ready -> {
+                    promptedReadyVersion = result.release.versionName
+                    showReadyDialog(result.release.versionName)
+                }
+                is UpdateManager.CheckResult.Error -> showInfoDialog(
+                    "Update download failed",
+                    result.message,
+                )
+                UpdateManager.CheckResult.Busy -> toast("An update is already downloading.")
+                else -> {}
+            }
+        }
+        refreshUpdateUi()
+    }
+
+    private fun showReadyDialog(version: String) {
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Update ready")
+            .setMessage("A newer version v$version is available.")
+            .setPositiveButton("Install") { _, _ -> installDownloadedUpdate() }
+            .setNegativeButton("Later") { _, _ -> postponeUpdate(version) }
+            .setNeutralButton("Skip this version") { _, _ -> skipUpdate(version) }
+            .setOnCancelListener { postponeUpdate(version) }
+            .create()
+        showUpdateDialog(dialog)
+    }
+
+    private fun showInfoDialog(title: String, message: String) {
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("OK", null)
+            .create()
+        showUpdateDialog(dialog)
+    }
+
+    private fun showUpdateDialog(dialog: AlertDialog) {
+        activeUpdateDialog?.dismiss()
+        dialog.setOnDismissListener { if (activeUpdateDialog === dialog) activeUpdateDialog = null }
+        activeUpdateDialog = dialog
+        dialog.show()
+    }
+
+    private fun postponeUpdate(version: String) {
+        UpdateManager.postponeUpdate(this, version)
+        toast("You can install v$version later from Check for updates.")
+        refreshUpdateUi()
+    }
+
+    private fun skipUpdate(version: String) {
+        UpdateManager.skipVersion(this, version)
+        refreshUpdateUi()
+    }
+
+    private fun canInstallPackages(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            packageManager.canRequestPackageInstalls()
+
+    private fun installDownloadedUpdate() {
+        UpdateManager.loadReadyIfNeeded(this)
+        if (UpdateManager.phase != UpdateManager.Phase.READY ||
+            !UpdateManager.updateFile(this).exists()
+        ) {
+            pendingInstall = false
+            toast("The update is no longer available.")
+            refreshUpdateUi()
+            return
+        }
+        if (!canInstallPackages()) {
+            pendingInstall = true
+            toast("Allow “Install unknown apps” for EyeCare, then come back to finish.")
+            val launched = launchSettings(
+                Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName"),
+                ),
+                "Open Settings → Apps → EyeCare → Install unknown apps.",
+            )
+            if (!launched) pendingInstall = false
+            return
+        }
+        pendingInstall = false
+        UpdateManager.cancelNotification(this)
+        UpdateManager.phaseVersion?.let { promptedReadyVersion = it }
+        runCatching { startActivity(UpdateManager.installIntent(this)) }
+            .onFailure { toast("Could not open the installer: ${it.message}") }
     }
 
     private fun openOverlaySettings() {

@@ -201,12 +201,17 @@ class BreakService : Service() {
     private var nextOverlayAttemptAt = 0L
     private lateinit var uiModeManager: UiModeManager
     private var lastPauseUi: Boolean? = null
+    private var lastUpdateAutoCheckAt = 0L
 
     private val ticker = object : Runnable {
         override fun run() {
             if (!enabled) return
 
             val now = SystemClock.elapsedRealtime()
+            if (now - lastUpdateAutoCheckAt >= 60_000L) {
+                lastUpdateAutoCheckAt = now
+                UpdateManager.maybeAutoCheck(this@BreakService)
+            }
             val pausedUntil = BreakService.pausedUntil(this@BreakService)
             ServiceState.pausedUntilMs = pausedUntil
             if (pausedUntil > System.currentTimeMillis()) {
@@ -322,6 +327,7 @@ class BreakService : Service() {
         enabled = prefs.getBoolean(KEY_ENABLED, false)
         ServiceState.running = true
         ServiceState.enabled = enabled
+        UpdateManager.cleanupAfterInstall(this)
 
         createChannel()
         registerScreenReceiver()
