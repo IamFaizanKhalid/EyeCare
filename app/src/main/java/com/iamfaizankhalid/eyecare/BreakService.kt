@@ -82,7 +82,7 @@ class BreakService : Service() {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_ENABLED, enabled)
-                .apply()
+                .commit()
             ServiceState.enabled = enabled
         }
 
@@ -94,7 +94,7 @@ class BreakService : Service() {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_ALLOW_SKIP, allow)
-                .apply()
+                .commit()
         }
 
         fun isSkipAllowed(context: Context): Boolean =
@@ -105,7 +105,7 @@ class BreakService : Service() {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_PAUSE_MEDIA, pause)
-                .apply()
+                .commit()
         }
 
         fun shouldPauseMedia(context: Context): Boolean =
@@ -116,7 +116,7 @@ class BreakService : Service() {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_SKIP_NAVIGATION, skip)
-                .apply()
+                .commit()
         }
 
         fun shouldSkipNavigation(context: Context): Boolean =
@@ -131,7 +131,7 @@ class BreakService : Service() {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .putLong(KEY_PAUSED_UNTIL, untilMs)
-                .apply()
+                .commit()
             ServiceState.pausedUntilMs = untilMs
         }
 
@@ -143,7 +143,7 @@ class BreakService : Service() {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_LONG_ENABLED, enabled)
-                .apply()
+                .commit()
         }
 
         fun shouldLongBreak(context: Context): Boolean =
