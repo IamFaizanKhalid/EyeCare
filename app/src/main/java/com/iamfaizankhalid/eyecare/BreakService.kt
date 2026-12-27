@@ -565,8 +565,8 @@ class BreakService : Service() {
         if (!Settings.canDrawOverlays(this)) return false
 
         dismissWarning()
+        pauseUsage()
         if (!preview) {
-            pauseUsage()
             // Silence the screen's content too; playback is never resumed by EyeCare.
             if (shouldPauseMedia(this)) MediaPauser.pausePlaying(this)
         }
@@ -611,13 +611,18 @@ class BreakService : Service() {
         ServiceState.breakActive = false
         ServiceState.breakRemainingMs = 0L
 
-        if (wasLong) resetLongUsage()
+        val canResume = enabled &&
+            powerManager.isInteractive &&
+            !keyguardManager.isKeyguardLocked &&
+            BreakService.pausedUntil(this) <= System.currentTimeMillis()
 
-        if (!wasPreview || enabled) {
+        if (wasPreview) {
+            // Preview must leave the timer exactly where it was.
+            if (canResume) startUsage()
+        } else {
+            if (wasLong) resetLongUsage()
             resetUsage()
-            if (enabled && powerManager.isInteractive && !keyguardManager.isKeyguardLocked) {
-                startUsage()
-            }
+            if (canResume) startUsage()
         }
 
         publish()
