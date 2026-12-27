@@ -743,18 +743,15 @@ class BreakService : Service() {
 
         val landscape =
             resources.displayMetrics.widthPixels > resources.displayMetrics.heightPixels
-        val animatedContent = when {
+        when {
             simple -> buildSimpleContent(root)
             landscape -> buildLandscapeContent(root)
             else -> buildPortraitContent(root)
         }
 
-        root.alpha = 0f
-        if (!simple) animatedContent.translationY = dp(18).toFloat()
-        root.post {
-            root.animate().alpha(1f).setDuration(400L).start()
-            if (!simple) animatedContent.animate().translationY(0f).setDuration(520L).start()
-        }
+        // Keep the break visible immediately. Some OEM game modes freeze animations
+        // for background apps; starting at alpha 0 would leave an opaque black window.
+        root.alpha = 1f
 
         @Suppress("DEPRECATION")
         root.systemUiVisibility =
@@ -1079,31 +1076,21 @@ class BreakService : Service() {
             return
         }
 
-        view.alpha = 0f
-        view.animate().alpha(1f).setDuration(180L).start()
+        view.alpha = 1f
 
         val token = ++warningHideToken
         handler.postDelayed({
             if (token == warningHideToken && warningView === view) {
-                dismissWarning(animate = true)
+                dismissWarning()
             }
         }, durationMs)
     }
 
-    private fun dismissWarning(animate: Boolean = false) {
+    private fun dismissWarning() {
         warningHideToken++
         val view = warningView ?: return
         warningView = null
-
-        if (animate) {
-            view.animate()
-                .alpha(0f)
-                .setDuration(200L)
-                .withEndAction { runCatching { windowManager.removeViewImmediate(view) } }
-                .start()
-        } else {
-            runCatching { windowManager.removeViewImmediate(view) }
-        }
+        runCatching { windowManager.removeViewImmediate(view) }
     }
 
     private fun buildWarning(message: String): View {
