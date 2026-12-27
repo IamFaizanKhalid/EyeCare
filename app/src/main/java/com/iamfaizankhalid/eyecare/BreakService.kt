@@ -184,8 +184,6 @@ class BreakService : Service() {
     private var doneRingtone: Ringtone? = null
     private var breakDurationMs = BREAK_MS
     private var breakIsLong = false
-    private var breakPaused = false
-    private var breakPausedRemainingMs = 0L
 
     private var warningView: View? = null
     private var warningHideToken = 0
@@ -283,7 +281,7 @@ class BreakService : Service() {
 
     private val breakTicker = object : Runnable {
         override fun run() {
-            if (!breakShowing || breakPaused) return
+            if (!breakShowing) return
             val remaining = (breakDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
             overlayRing?.setRemaining(remaining, breakDurationMs)
             ServiceState.breakRemainingMs = remaining
@@ -354,8 +352,6 @@ class BreakService : Service() {
                 breakShowing = false
                 breakIsPreview = false
                 breakIsLong = false
-                breakPaused = false
-                breakPausedRemainingMs = 0L
                 handler.removeCallbacks(ticker)
                 handler.removeCallbacks(breakTicker)
                 publish()
@@ -546,7 +542,16 @@ class BreakService : Service() {
         screenOffAt = 0L
 
         if (breakShowing) {
-            resumeBreakCountdown()
+            // The break countdown keeps running while the phone is locked. Only
+            // finish it here if its deadline passed while the screen was off.
+            if (breakDeadline - now <= 0L) {
+                finishBreak(completed = true)
+            } else {
+                overlayView?.let { v ->
+                    v.requestFocus()
+                    hideSystemBars(v)
+                }
+            }
         } else {
             startUsage()
             handler.removeCallbacks(ticker)
@@ -559,32 +564,9 @@ class BreakService : Service() {
         screenOffAt = SystemClock.elapsedRealtime()
         pauseUsage()
         dismissWarning()
-        if (breakShowing) pauseBreakCountdown()
+        // Leave any showing break in place: locking must not dismiss it, and its
+        // deadline continues counting down in real time.
         publish()
-    }
-
-    private fun pauseBreakCountdown() {
-        if (!breakShowing || breakPaused) return
-        breakPaused = true
-        breakPausedRemainingMs =
-            (breakDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-        handler.removeCallbacks(breakTicker)
-        overlayRing?.setRemaining(breakPausedRemainingMs, breakDurationMs)
-        ServiceState.breakRemainingMs = breakPausedRemainingMs
-    }
-
-    private fun resumeBreakCountdown() {
-        if (!breakShowing || !breakPaused) return
-        breakPaused = false
-        breakDeadline = SystemClock.elapsedRealtime() + breakPausedRemainingMs
-        overlayRing?.setRemaining(breakPausedRemainingMs, breakDurationMs)
-        ServiceState.breakRemainingMs = breakPausedRemainingMs
-        handler.removeCallbacks(breakTicker)
-        handler.post(breakTicker)
-        overlayView?.let { v ->
-            v.requestFocus()
-            hideSystemBars(v)
-        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -605,9 +587,7 @@ class BreakService : Service() {
         breakShowing = true
         breakIsPreview = preview
         breakIsLong = longBreak
-        breakPaused = false
         breakDurationMs = if (longBreak) LONG_BREAK_MS else BREAK_MS
-        breakPausedRemainingMs = breakDurationMs
         breakDeadline = SystemClock.elapsedRealtime() + breakDurationMs
         ServiceState.breakRemainingMs = breakDurationMs
 
@@ -626,8 +606,6 @@ class BreakService : Service() {
             overlayRing = null
             breakShowing = false
             breakIsPreview = false
-            breakPaused = false
-            breakPausedRemainingMs = 0L
             false
         }
     }
@@ -643,8 +621,6 @@ class BreakService : Service() {
         breakShowing = false
         breakIsPreview = false
         breakIsLong = false
-        breakPaused = false
-        breakPausedRemainingMs = 0L
         ServiceState.breakActive = false
         ServiceState.breakRemainingMs = 0L
 
@@ -1035,11 +1011,8 @@ class BreakService : Service() {
 
     private fun rebuildOverlayForConfiguration() {
         if (!breakShowing || overlayView == null) return
-        val remaining = if (breakPaused) {
-            breakPausedRemainingMs
-        } else {
+        val remaining =
             (breakDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-        }
 
         dismissBreak()
         val view = buildOverlay()
