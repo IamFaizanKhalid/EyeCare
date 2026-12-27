@@ -749,10 +749,8 @@ class BreakService : Service() {
             else -> buildPortraitContent(root)
         }
 
-        // Keep the break visible immediately. Some OEM game modes freeze animations
-        // for background apps; starting at alpha 0 would leave an opaque black window.
-        root.alpha = 1f
-
+        // Shown immediately with no entrance animation. Some OEM game modes freeze
+        // animations for background apps, which previously left an opaque black window.
         @Suppress("DEPRECATION")
         root.systemUiVisibility =
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
@@ -1075,8 +1073,6 @@ class BreakService : Service() {
             warningView = null
             return
         }
-
-        view.alpha = 1f
 
         val token = ++warningHideToken
         handler.postDelayed({
