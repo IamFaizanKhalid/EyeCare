@@ -184,6 +184,8 @@ class BreakService : Service() {
     private var doneRingtone: Ringtone? = null
     private var breakDurationMs = BREAK_MS
     private var breakIsLong = false
+    private var breakPaused = false
+    private var breakPausedRemainingMs = 0L
 
     private var warningView: View? = null
     private var warningHideToken = 0
@@ -216,7 +218,7 @@ class BreakService : Service() {
             ServiceState.pausedUntilMs = pausedUntil
             if (pausedUntil > System.currentTimeMillis()) {
                 pauseUsage()
-                if (breakShowing) finishBreak()
+                if (breakShowing && !breakIsPreview) finishBreak()
                 if (warningView != null) dismissWarning()
                 publish()
                 handler.postDelayed(this, 500L)
@@ -281,7 +283,7 @@ class BreakService : Service() {
 
     private val breakTicker = object : Runnable {
         override fun run() {
-            if (!breakShowing) return
+            if (!breakShowing || breakPaused) return
             val remaining = (breakDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
             overlayRing?.setRemaining(remaining, breakDurationMs)
             ServiceState.breakRemainingMs = remaining
@@ -351,6 +353,9 @@ class BreakService : Service() {
                 dismissBreak()
                 breakShowing = false
                 breakIsPreview = false
+                breakIsLong = false
+                breakPaused = false
+                breakPausedRemainingMs = 0L
                 handler.removeCallbacks(ticker)
                 handler.removeCallbacks(breakTicker)
                 publish()
@@ -449,7 +454,8 @@ class BreakService : Service() {
         handler.removeCallbacks(ticker)
         handler.post(ticker)
 
-        if (powerManager.isInteractive && !keyguardManager.isKeyguardLocked) {
+        val paused = BreakService.pausedUntil(this) > System.currentTimeMillis()
+        if (!paused && powerManager.isInteractive && !keyguardManager.isKeyguardLocked) {
             if (screenOffAt > 0L &&
                 SystemClock.elapsedRealtime() - screenOffAt >= IDLE_RESET_MS
             ) {
@@ -525,22 +531,23 @@ class BreakService : Service() {
     }
 
     private fun handleScreenOn() {
-        if (!enabled) return
         if (!keyguardManager.isKeyguardLocked) handleUnlocked()
     }
 
     private fun handleUnlocked() {
-        if (!enabled) return
+        if (!enabled && !breakShowing) return
 
         val now = SystemClock.elapsedRealtime()
         val idleFor = if (screenOffAt > 0L) now - screenOffAt else 0L
-        if (idleFor >= IDLE_RESET_MS) {
+        if (enabled && idleFor >= IDLE_RESET_MS) {
             resetUsage()
             resetLongUsage()
         }
         screenOffAt = 0L
 
-        if (!breakShowing) {
+        if (breakShowing) {
+            resumeBreakCountdown()
+        } else {
             startUsage()
             handler.removeCallbacks(ticker)
             handler.post(ticker)
@@ -552,8 +559,32 @@ class BreakService : Service() {
         screenOffAt = SystemClock.elapsedRealtime()
         pauseUsage()
         dismissWarning()
-        if (breakShowing) finishBreak()
+        if (breakShowing) pauseBreakCountdown()
         publish()
+    }
+
+    private fun pauseBreakCountdown() {
+        if (!breakShowing || breakPaused) return
+        breakPaused = true
+        breakPausedRemainingMs =
+            (breakDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        handler.removeCallbacks(breakTicker)
+        overlayRing?.setRemaining(breakPausedRemainingMs, breakDurationMs)
+        ServiceState.breakRemainingMs = breakPausedRemainingMs
+    }
+
+    private fun resumeBreakCountdown() {
+        if (!breakShowing || !breakPaused) return
+        breakPaused = false
+        breakDeadline = SystemClock.elapsedRealtime() + breakPausedRemainingMs
+        overlayRing?.setRemaining(breakPausedRemainingMs, breakDurationMs)
+        ServiceState.breakRemainingMs = breakPausedRemainingMs
+        handler.removeCallbacks(breakTicker)
+        handler.post(breakTicker)
+        overlayView?.let { v ->
+            v.requestFocus()
+            hideSystemBars(v)
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -574,7 +605,9 @@ class BreakService : Service() {
         breakShowing = true
         breakIsPreview = preview
         breakIsLong = longBreak
+        breakPaused = false
         breakDurationMs = if (longBreak) LONG_BREAK_MS else BREAK_MS
+        breakPausedRemainingMs = breakDurationMs
         breakDeadline = SystemClock.elapsedRealtime() + breakDurationMs
         ServiceState.breakRemainingMs = breakDurationMs
 
@@ -593,6 +626,8 @@ class BreakService : Service() {
             overlayRing = null
             breakShowing = false
             breakIsPreview = false
+            breakPaused = false
+            breakPausedRemainingMs = 0L
             false
         }
     }
@@ -608,6 +643,8 @@ class BreakService : Service() {
         breakShowing = false
         breakIsPreview = false
         breakIsLong = false
+        breakPaused = false
+        breakPausedRemainingMs = 0L
         ServiceState.breakActive = false
         ServiceState.breakRemainingMs = 0L
 
@@ -1003,7 +1040,11 @@ class BreakService : Service() {
 
     private fun rebuildOverlayForConfiguration() {
         if (!breakShowing || overlayView == null) return
-        val remaining = (breakDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        val remaining = if (breakPaused) {
+            breakPausedRemainingMs
+        } else {
+            (breakDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        }
 
         dismissBreak()
         val view = buildOverlay()
