@@ -31,8 +31,8 @@ android {
         applicationId = "com.iamfaizankhalid.eyecare"
         minSdk = 28
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.3.2"
+        versionCode = 9
+        versionName = "1.3.3"
     }
 
     signingConfigs {
