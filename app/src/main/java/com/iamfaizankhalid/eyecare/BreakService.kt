@@ -430,7 +430,6 @@ class BreakService : Service() {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         dismissBreak()
-        BreakHostActivity.dismiss()
         dismissWarning()
         breakShowing = false
         breakIsPreview = false
@@ -582,11 +581,8 @@ class BreakService : Service() {
         val view = buildOverlay()
         overlayView = view
 
-        // A focused full-screen activity is the only reliable way to hide the status bar on
-        // Samsung/One UI. Fall back to a plain overlay window if it cannot be launched.
-        val hosted = BreakHostActivity.show(this, view)
         return try {
-            if (!hosted) windowManager.addView(view, overlayParams())
+            windowManager.addView(view, overlayParams())
             handler.removeCallbacks(breakTicker)
             handler.post(breakTicker)
             publish()
@@ -597,7 +593,6 @@ class BreakService : Service() {
             overlayRing = null
             breakShowing = false
             breakIsPreview = false
-            BreakHostActivity.dismiss()
             false
         }
     }
@@ -613,7 +608,6 @@ class BreakService : Service() {
         breakShowing = false
         breakIsPreview = false
         breakIsLong = false
-        BreakHostActivity.dismiss()
         ServiceState.breakActive = false
         ServiceState.breakRemainingMs = 0L
 
@@ -671,7 +665,6 @@ class BreakService : Service() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.OPAQUE,
         ).apply {
@@ -1007,16 +1000,11 @@ class BreakService : Service() {
         if (!breakShowing || overlayView == null) return
         val remaining = (breakDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
 
-        val wasHosted = BreakHostActivity.isShowing()
         dismissBreak()
         val view = buildOverlay()
         overlayView = view
         try {
-            if (wasHosted) {
-                BreakHostActivity.replaceContent(view)
-            } else {
-                windowManager.addView(view, overlayParams())
-            }
+            windowManager.addView(view, overlayParams())
             overlayRing?.setRemaining(remaining, breakDurationMs)
         } catch (t: Throwable) {
             overlayView = null

@@ -13,7 +13,7 @@ import java.lang.ref.WeakReference
 
 /**
  * Optional accessibility service that collapses the notification shade if it is pulled down
- * during a break. It only reacts to SystemUI window changes while [BreakHostActivity] is showing.
+ * during a break. It only reacts to SystemUI window changes while the break overlay is showing.
  */
 class ShadeGuardService : AccessibilityService() {
 
@@ -21,7 +21,7 @@ class ShadeGuardService : AccessibilityService() {
     private var attempt = 0
     private val retryDismiss = object : Runnable {
         override fun run() {
-            if (!BreakHostActivity.isShowing()) return
+            if (!ServiceState.breakActive) return
             dismissShade()
             attempt++
             if (attempt < RETRY_INTERVALS_MS.size) {
@@ -43,7 +43,7 @@ class ShadeGuardService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         if (event.packageName != SYSTEM_UI) return
-        if (!BreakHostActivity.isShowing()) return
+        if (!ServiceState.breakActive) return
         scheduleDismiss()
     }
 
@@ -97,10 +97,10 @@ class ShadeGuardService : AccessibilityService() {
             }
         }
 
-        /** Called when the break host loses focus, e.g. because the shade just took over. */
+        /** Called while a break is showing to collapse the notification shade. */
         fun requestDismiss() {
             val service = instance?.get() ?: return
-            if (!BreakHostActivity.isShowing()) return
+            if (!ServiceState.breakActive) return
             service.scheduleDismiss()
         }
     }
